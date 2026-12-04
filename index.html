@@ -408,6 +408,17 @@
     <div id="peoplePanel"></div>
   </div>
 
+  <div class="step" data-tab="more" id="loginEmailStep">
+    <h2>Change my sign-in email</h2>
+    <p class="hint">Moves this sign-in to a new email. Everything stays as it is: the ledger, the passphrase, the AI reader and who can see what. A link is sent to the new email; the change happens when it&rsquo;s clicked, and from then on you sign in with the new email and the same password.</p>
+    <label for="newLoginEmail">New email</label>
+    <input type="email" id="newLoginEmail" autocomplete="off">
+    <label for="loginEmailPw" style="margin-top:8px;">Current password (to confirm it&rsquo;s you)</label>
+    <input type="password" id="loginEmailPw" autocomplete="current-password">
+    <button type="button" class="btn-primary" id="changeLoginEmailBtn" style="margin-top:10px;">Send the confirmation link</button>
+    <div id="loginEmailStatus" class="hint" style="margin-top:8px;"></div>
+  </div>
+
   <div class="step" data-tab="more plan">
     <h2>Reminders in your calendar</h2>
     <p class="hint">Puts the dates when a limit would be reached (from the trips already logged) and a monthly check-in into the phone&rsquo;s own calendar, which then does the reminding. Nothing is sent anywhere. Download it again after booking new trips.</p>
@@ -920,7 +931,7 @@ const firebaseConfig = {
 };
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, EmailAuthProvider, reauthenticateWithCredential, verifyBeforeUpdateEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc, deleteField, onSnapshot, collection, getDocs } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const fbApp = initializeApp(firebaseConfig);
@@ -941,6 +952,35 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
   }
 });
 document.getElementById('signOutBtn').addEventListener('click', () => signOut(auth));
+
+// Change the sign-in email: same account (same user ID), so access, the AI reader and the data are untouched
+document.getElementById('changeLoginEmailBtn').addEventListener('click', async () => {
+  const st = document.getElementById('loginEmailStatus');
+  const newEmail = document.getElementById('newLoginEmail').value.trim();
+  const pw = document.getElementById('loginEmailPw').value;
+  const user = auth.currentUser;
+  if (!user) { st.textContent = 'Please sign in first.'; return; }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(newEmail)) { st.textContent = 'Type the new email.'; st.style.color = 'var(--red)'; return; }
+  if (newEmail.toLowerCase() === (user.email || '').toLowerCase()) { st.textContent = 'That is already the sign-in email.'; return; }
+  if (!pw) { st.textContent = 'Type your current password.'; st.style.color = 'var(--red)'; return; }
+  st.style.color = 'var(--ink-soft)'; st.textContent = 'Checking…';
+  try {
+    await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, pw));
+    await verifyBeforeUpdateEmail(user, newEmail);
+    document.getElementById('loginEmailPw').value = '';
+    st.style.color = 'var(--green)';
+    st.textContent = '✓ Link sent to ' + newEmail + '. Open that inbox (check spam too) and click the link. Then sign out here and sign in with the new email and the same password.';
+  } catch (err) {
+    const c = (err && err.code) || '';
+    st.style.color = 'var(--red)';
+    st.textContent = /wrong-password|invalid-credential|invalid-login/.test(c) ? 'That password isn\u2019t right.' :
+      /email-already-in-use/.test(c) ? 'That email is already used by another sign-in.' :
+      /invalid-email/.test(c) ? 'That email doesn\u2019t look right.' :
+      /too-many-requests/.test(c) ? 'Too many tries; wait a few minutes and try again.' :
+      /operation-not-allowed/.test(c) ? 'Firebase isn\u2019t allowing email changes yet (the email/password sign-in setting).' :
+      'Couldn\u2019t change it (' + (c || 'unknown') + ').';
+  }
+});
 
 onAuthStateChanged(auth, (user) => {
   if (user) {
@@ -5058,7 +5098,7 @@ async function cleanupLegacyUndoFields() {
 // A tab left open keeps running the old version after an update is uploaded, so new bills can
 // miss newer features (e.g. a type that didn't exist yet). Every few minutes, and whenever the
 // tab comes back into view, compare this page's version with the one that's live.
-const APP_VERSION = '2026-11-26a';
+const APP_VERSION = '2026-12-03a';
 async function checkForNewerVersion() {
   try {
     const res = await fetch(location.href.split('#')[0], { cache: 'no-store' });
